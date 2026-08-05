@@ -1,0 +1,765 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>直連檔案傳輸</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
+<style>
+  :root{
+    --bg:#0f1115; --panel:#171a21; --panel2:#1e222b; --border:#2a2f3a;
+    --text:#e6e8ec; --sub:#8b93a3; --accent:#4f8dff; --accent2:#28c78f;
+    --warn:#e0a72c; --danger:#e0554f;
+  }
+  *{box-sizing:border-box;}
+  body{
+    margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;
+    background:var(--bg); color:var(--text); line-height:1.55;
+  }
+  .wrap{max-width:880px;margin:0 auto;padding:28px 20px 80px;}
+  h1{font-size:22px;margin:0 0 4px;}
+  .lead{color:var(--sub);font-size:14px;margin:0 0 24px;}
+  .card{
+    background:var(--panel); border:1px solid var(--border); border-radius:12px;
+    padding:20px; margin-bottom:18px;
+  }
+  .card h2{font-size:15px;margin:0 0 12px;display:flex;align-items:center;gap:8px;}
+  .badge{
+    font-size:11px; padding:2px 8px; border-radius:999px; background:var(--panel2);
+    color:var(--sub); border:1px solid var(--border);
+  }
+  .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;}
+  button{
+    background:var(--accent); color:#fff; border:none; border-radius:8px;
+    padding:9px 16px; font-size:14px; cursor:pointer; font-weight:500;
+  }
+  button.secondary{background:var(--panel2); color:var(--text); border:1px solid var(--border);}
+  button.success{background:var(--accent2);}
+  button.danger{background:var(--danger);}
+  button:disabled{opacity:.4; cursor:not-allowed;}
+  textarea{
+    width:100%; min-height:90px; background:var(--panel2); color:var(--text);
+    border:1px solid var(--border); border-radius:8px; padding:10px; font-family:monospace;
+    font-size:12px; resize:vertical;
+  }
+  input[type=text],input[type=file]{
+    background:var(--panel2); color:var(--text); border:1px solid var(--border);
+    border-radius:8px; padding:8px 10px; font-size:13px;
+  }
+  label.opt{
+    display:flex; align-items:center; gap:6px; font-size:13px; color:var(--sub); cursor:pointer;
+  }
+  .status{font-size:13px; padding:10px 12px; border-radius:8px; margin-top:10px;}
+  .status.ok{background:rgba(40,199,143,.12); color:var(--accent2); border:1px solid rgba(40,199,143,.3);}
+  .status.warn{background:rgba(224,167,44,.12); color:var(--warn); border:1px solid rgba(224,167,44,.3);}
+  .status.err{background:rgba(224,85,79,.12); color:var(--danger); border:1px solid rgba(224,85,79,.35);}
+  .status.info{background:rgba(79,141,255,.12); color:var(--accent); border:1px solid rgba(79,141,255,.3);}
+  #qrbox{display:flex; flex-direction:column; align-items:center; gap:10px; padding:14px 0;}
+  #qrcanvas-holder{background:#fff; padding:12px; border-radius:10px;}
+  .chunknav{display:flex; align-items:center; gap:12px; font-size:13px; color:var(--sub);}
+  video{width:100%; max-width:360px; border-radius:8px; background:#000;}
+  progress{width:100%; height:10px; border-radius:6px;}
+  .hidden{display:none !important;}
+  .grid2{display:grid; grid-template-columns:1fr 1fr; gap:18px;}
+  @media(max-width:720px){.grid2{grid-template-columns:1fr;}}
+  .step{font-size:13px; color:var(--sub); margin:2px 0 10px;}
+  .filelist{font-size:13px; margin-top:8px;}
+  .filelist a{color:var(--accent);}
+  hr.sep{border:none;border-top:1px solid var(--border);margin:16px 0;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>直連檔案傳輸</h1>
+  <p class="lead">不經過伺服器，兩台裝置直接建立連線傳送檔案。</p>
+
+  <div class="card">
+    <h2>0. 選擇連線環境</h2>
+    <div class="row">
+      <label class="opt"><input type="radio" name="mode" value="wan" checked> 不同網路</label>
+      <label class="opt"><input type="radio" name="mode" value="lan"> 同一個 Wi-Fi / 區網</label>
+    </div>
+    <p class="step" id="modeHint">兩台裝置不在同一個網路時選這個。</p>
+  </div>
+
+  <div class="card">
+    <h2>1. 選擇角色</h2>
+    <div class="row">
+      <button id="btnRoleA" class="secondary">建立連線</button>
+      <button id="btnRoleB" class="secondary">加入連線</button>
+      <button id="btnReset" class="secondary">重設</button>
+    </div>
+    <div id="roleStatus" class="status info hidden"></div>
+  </div>
+
+  <div class="grid2">
+    <div class="card" id="sendCard" style="display:none;">
+      <h2 id="sendTitle">2. 產生連線碼</h2>
+      <div class="row">
+        <button id="btnGenerate">產生連線碼</button>
+        <span id="genStatus" class="badge"></span>
+      </div>
+      <div id="qrbox" class="hidden">
+        <div id="qrcanvas-holder"><div id="qrcanvas"></div></div>
+        <div class="chunknav hidden" id="qrNav">
+          <button id="qrPrev" class="secondary">◀ 上一段</button>
+          <span id="qrIndex">1 / 1</span>
+          <button id="qrNext" class="secondary">下一段 ▶</button>
+        </div>
+        <button id="btnCopyText" class="secondary">複製連線碼</button>
+      </div>
+      <textarea id="outText" class="hidden" readonly></textarea>
+    </div>
+
+    <div class="card" id="recvCard" style="display:none;">
+      <h2 id="recvTitle">3. 貼上對方的連線碼</h2>
+      <div class="row" style="margin-bottom:10px;">
+        <button id="btnScanStart" class="secondary">開啟相機掃描</button>
+        <button id="btnScanStop" class="secondary hidden">停止相機</button>
+        <span id="scanProgress" class="badge"></span>
+      </div>
+      <video id="video" class="hidden" playsinline></video>
+      <hr class="sep">
+      <p class="step">或貼上連線碼：</p>
+      <textarea id="pasteText" placeholder="貼上連線碼..."></textarea>
+      <div class="row" style="margin-top:10px;">
+        <button id="btnApply">套用</button>
+      </div>
+      <div id="applyStatus"></div>
+    </div>
+  </div>
+
+  <div class="card" id="connCard" style="display:none;">
+    <h2>4. 連線狀態</h2>
+    <div id="connStatus" class="status info">尚未開始</div>
+  </div>
+
+  <div class="card" id="fileCard" style="display:none;">
+    <h2>5. 檔案傳輸</h2>
+    <div class="row">
+      <input type="file" id="fileInput">
+      <button id="btnSendFile" disabled>傳送檔案</button>
+    </div>
+    <progress id="sendProgress" value="0" max="100" class="hidden"></progress>
+    <div id="sendProgressText" class="step"></div>
+    <hr class="sep">
+    <div class="step">收到的檔案：</div>
+    <progress id="recvProgress" value="0" max="100" class="hidden"></progress>
+    <div id="recvProgressText" class="step"></div>
+    <div class="filelist" id="fileList"></div>
+  </div>
+</div>
+
+<script>
+const ICE_SERVERS = [
+  { urls: 'stun:stun.l.google.com:19302' },
+  { urls: 'stun:stun.cloudflare.com:3478' }
+];
+const CHUNK_LEN = 700; // 每段 QR code 文字長度
+const FILE_CHUNK_SIZE = 16 * 1024; // dataChannel 每次傳送 16KB
+
+let pc = null;
+let dc = null;
+let role = null; // 'A' or 'B'
+let connMode = 'wan'; // 'wan' or 'lan'，建立連線當下記錄使用哪個模式
+let outChunks = [];
+let outChunkIndex = 0;
+let scanning = false;
+let scanChunks = {};
+let scanTotal = null;
+let receivedMeta = null;
+let receivedBuffers = [];
+let receivedBytes = 0;
+
+// ---------- UI helpers ----------
+function setStatus(el, msg, type){
+  el.textContent = msg;
+  el.className = 'status ' + type;
+}
+function show(el){ el.classList.remove('hidden'); el.style.display=''; }
+function hide(el){ el.classList.add('hidden'); }
+
+// ---------- Base85 (Z85) ----------
+const Z85 = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ.-:+=^!/*?&<>()[]{}@%$#";
+function z85Encode(bytes){
+  const padLen = (4 - (bytes.length % 4)) % 4;
+  const padded = new Uint8Array(bytes.length + padLen);
+  padded.set(bytes);
+  let out = '';
+  for(let i=0;i<padded.length;i+=4){
+    let value = padded[i]*16777216 + padded[i+1]*65536 + padded[i+2]*256 + padded[i+3];
+    let chunk = '';
+    for(let j=0;j<5;j++){
+      chunk = Z85[value % 85] + chunk;
+      value = Math.floor(value/85);
+    }
+    out += chunk;
+  }
+  return String(padLen) + out;
+}
+function z85Decode(str){
+  const padLen = parseInt(str[0],10);
+  const body = str.slice(1);
+  const outLen = (body.length/5)*4;
+  const bytes = new Uint8Array(outLen);
+  let bi = 0;
+  for(let i=0;i<body.length;i+=5){
+    let value = 0;
+    for(let j=0;j<5;j++){
+      value = value*85 + Z85.indexOf(body[i+j]);
+    }
+    bytes[bi++] = (value >>> 24) & 0xff;
+    bytes[bi++] = (value >>> 16) & 0xff;
+    bytes[bi++] = (value >>> 8) & 0xff;
+    bytes[bi++] = value & 0xff;
+  }
+  return padLen > 0 ? bytes.slice(0, bytes.length - padLen) : bytes;
+}
+// ---------- 精簡連線描述編碼 ----------
+// 完整 SDP 文字裡有大量對兩邊都可預期、可重建的樣板內容（msid-semantic、extmap-allow-mixed、
+// o= session id、candidate 的 generation/network-id 等），真正需要傳輸的只有：
+// ufrag、pwd、DTLS 指紋、setup 角色、以及每個 candidate 的 IP:port。
+// 這裡把這些「必要資訊」打包成緊湊的二進位格式，兩端各自在本地重建完整、合法的 SDP。
+
+function strToBytes(s){ const b = new Uint8Array(s.length); for(let i=0;i<s.length;i++) b[i]=s.charCodeAt(i); return b; }
+function bytesToStr(b){ let s=''; for(let i=0;i<b.length;i++) s+=String.fromCharCode(b[i]); return s; }
+function hexToBytes(hex){ const b = new Uint8Array(hex.length/2); for(let i=0;i<b.length;i++) b[i]=parseInt(hex.substr(i*2,2),16); return b; }
+function bytesToHex(b){ return [...b].map(x=>x.toString(16).padStart(2,'0')).join(''); }
+// 注意：不用固定長度的 IP 二進位編碼，是因為 host candidate 的位址可能是：
+// - 一般 IPv4 (192.168.1.5)
+// - IPv6
+// - Chrome 預設的 mDNS 混淆位址（一串亂碼 + ".local"，用來防止網頁 JS 反推真實區網 IP）
+// 這三種都直接當「字串」處理最單純可靠：mDNS 位址不需要我們自己解析，瀏覽器收到 SDP 裡的
+// ".local" candidate 後，連線時自己會用 mDNS 去解析，這正是同網域免打洞連線能成立的關鍵。
+
+function parseCandidateLine(line){
+  const m = line.match(/^a=candidate:\S+ \d+ (\S+) \d+ (\S+) (\d+) typ (\S+)/);
+  if(!m) return null;
+  return { protocol: m[1].toLowerCase(), ip: m[2], port: parseInt(m[3],10), typ: m[4] };
+}
+
+const MAX_CANDIDATES = 6; // 上限，避免極端情況（多網卡+IPv6）資料過大；優先保留最有機會成功的
+
+// 從 pc.localDescription 萃取精簡描述物件
+function extractCompactDescriptor(desc){
+  const sdp = desc.sdp;
+  const ufrag = (sdp.match(/a=ice-ufrag:(\S+)/) || [])[1];
+  const pwd = (sdp.match(/a=ice-pwd:(\S+)/) || [])[1];
+  const fpMatch = sdp.match(/a=fingerprint:(\S+) ([0-9A-Fa-f:]+)/);
+  const fpAlgo = fpMatch[1];
+  const fpHex = fpMatch[2].replace(/:/g, '');
+  const setupMatch = sdp.match(/a=setup:(\S+)/);
+  const setup = setupMatch ? setupMatch[1] : 'actpass';
+
+  const candLines = sdp.match(/a=candidate:[^\r\n]+/g) || [];
+  const seen = new Set();
+  let candidates = [];
+  for(const line of candLines){
+    const c = parseCandidateLine(line);
+    if(!c) continue;
+    if(c.protocol !== 'udp') continue; // 只用 UDP
+    if(c.typ !== 'host' && c.typ !== 'srflx') continue; // 不用 relay/tcp（本工具沒有 TURN）
+    if(c.ip === '127.0.0.1' || c.ip === '::1' || c.ip.toLowerCase().startsWith('fe80')) continue; // 跳過 loopback/link-local，對跨裝置連線沒用
+    const key = c.ip + ':' + c.port + ':' + c.typ;
+    if(seen.has(key)) continue;
+    seen.add(key);
+    candidates.push(c);
+  }
+  // 排序優先順序：host(IPv4) > srflx(IPv4) > host(IPv6) > srflx(IPv6)，並限制上限
+  const rank = c => (c.typ === 'host' ? 0 : 2) + (c.ip.includes(':') ? 1 : 0);
+  candidates.sort((a, b) => rank(a) - rank(b));
+  candidates = candidates.slice(0, MAX_CANDIDATES);
+
+  return { type: desc.type, ufrag, pwd, fpAlgo, fpHex, setup, candidates };
+}
+
+function packDescriptor(d){
+  const bytes = [];
+  bytes.push(d.type === 'answer' ? 1 : 0);
+  const ufragB = strToBytes(d.ufrag); bytes.push(ufragB.length, ...ufragB);
+  const pwdB = strToBytes(d.pwd); bytes.push(pwdB.length, ...pwdB);
+  const setupEnum = { actpass: 0, active: 1, passive: 2 }[d.setup] ?? 0;
+  bytes.push(setupEnum);
+  const algoB = strToBytes(d.fpAlgo); bytes.push(algoB.length, ...algoB);
+  const fpB = hexToBytes(d.fpHex); bytes.push(fpB.length, ...fpB);
+  bytes.push(d.candidates.length);
+  for(const c of d.candidates){
+    const flag = c.typ === 'srflx' ? 1 : 0;
+    bytes.push(flag);
+    const ipB = strToBytes(c.ip);
+    bytes.push(ipB.length, ...ipB);
+    bytes.push((c.port >> 8) & 0xff, c.port & 0xff);
+  }
+  return new Uint8Array(bytes);
+}
+
+function unpackDescriptor(bytes){
+  let i = 0;
+  const readByte = () => bytes[i++];
+  const readBytes = n => { const b = bytes.slice(i, i+n); i += n; return b; };
+  const type = readByte() === 1 ? 'answer' : 'offer';
+  const ufragLen = readByte(); const ufrag = bytesToStr(readBytes(ufragLen));
+  const pwdLen = readByte(); const pwd = bytesToStr(readBytes(pwdLen));
+  const setup = ['actpass','active','passive'][readByte()] || 'actpass';
+  const algoLen = readByte(); const fpAlgo = bytesToStr(readBytes(algoLen));
+  const fpLen = readByte(); const fpHex = bytesToHex(readBytes(fpLen));
+  const candCount = readByte();
+  const candidates = [];
+  for(let k=0;k<candCount;k++){
+    const flag = readByte();
+    const typ = (flag & 1) ? 'srflx' : 'host';
+    const ipLen = readByte();
+    const ip = bytesToStr(readBytes(ipLen));
+    const port = (readByte() << 8) | readByte();
+    candidates.push({ typ, ip, port });
+  }
+  return { type, ufrag, pwd, setup, fpAlgo, fpHex, candidates };
+}
+
+function formatFingerprint(hex){
+  return hex.toUpperCase().match(/.{1,2}/g).join(':');
+}
+
+// 兩端各自在本地重建完整、合法的 SDP（只有單一 datachannel m-line 的最小可用結構）
+function buildSDPFromDescriptor(d){
+  const lines = [];
+  lines.push('v=0');
+  lines.push('o=- ' + Date.now() + ' 2 IN IP4 127.0.0.1');
+  lines.push('s=-');
+  lines.push('t=0 0');
+  lines.push('a=group:BUNDLE 0');
+  lines.push('m=application 9 UDP/DTLS/SCTP webrtc-datachannel');
+  lines.push('c=IN IP4 0.0.0.0');
+  d.candidates.forEach((c, idx) => {
+    const typePref = c.typ === 'host' ? 126 : 100;
+    const localPref = 65535 - idx;
+    const priority = (typePref * 16777216) + (localPref * 256) + 255;
+    let line = 'a=candidate:' + (idx+1) + ' 1 udp ' + priority + ' ' + c.ip + ' ' + c.port + ' typ ' + c.typ;
+    if(c.typ === 'srflx') line += ' raddr 0.0.0.0 rport 0';
+    lines.push(line);
+  });
+  lines.push('a=end-of-candidates');
+  lines.push('a=ice-ufrag:' + d.ufrag);
+  lines.push('a=ice-pwd:' + d.pwd);
+  lines.push('a=fingerprint:' + d.fpAlgo + ' ' + formatFingerprint(d.fpHex));
+  lines.push('a=setup:' + d.setup);
+  lines.push('a=mid:0');
+  lines.push('a=sctp-port:5000');
+  lines.push('a=max-message-size:262144');
+  return { type: d.type, sdp: lines.join('\r\n') + '\r\n' };
+}
+
+// 簡單的加總校驗（不是防竄改用的密碼學校驗，只是用來偵測複製貼上/掃描過程中掉字元或打錯字）
+function checksumByte(bytes){
+  let sum = 0;
+  for(let i=0;i<bytes.length;i++) sum = (sum + bytes[i]) & 0xff;
+  return sum;
+}
+
+function encodeSDP(desc){
+  const compact = extractCompactDescriptor(desc);
+  const payload = packDescriptor(compact);
+  const withChecksum = new Uint8Array(payload.length + 1);
+  withChecksum[0] = checksumByte(payload);
+  withChecksum.set(payload, 1);
+  return z85Encode(withChecksum);
+}
+// 去除頭尾的 ``` code fence 標記（有些聊天軟體複製代碼區塊時會連 ``` 一起複製，有些不會，兩種都要能處理）
+function stripCodeFence(s){
+  let t = s.trim();
+  t = t.replace(/^`{3,}[^\n`]*\n?/, ''); // 開頭的 ``` 或 ```lang，後面可能接換行
+  t = t.replace(/\n?`{3,}\s*$/, '');     // 結尾的 ```
+  return t.trim();
+}
+
+function decodeSDP(str){
+  // 先去掉 ``` 包裹，再清掉常見的隱形字元（換行、空白、零寬字元等），
+  // 避免聊天軟體複製貼上時混入的雜訊造成解析失敗
+  const cleaned = stripCodeFence(str).replace(/[\s\u200B-\u200D\uFEFF]/g, '');
+  if(cleaned.length < 2 || (cleaned.length - 1) % 5 !== 0){
+    throw new Error('連線碼長度不正確，複製貼上的過程中可能掉了字元，請重新完整複製一次，或改用 QR code 掃描');
+  }
+  const raw = z85Decode(cleaned);
+  if(raw.length < 1){
+    throw new Error('連線碼長度不正確，複製貼上的過程中可能掉了字元，請重新完整複製一次，或改用 QR code 掃描');
+  }
+  const [expected, ...rest] = raw;
+  const payload = new Uint8Array(rest);
+  if(checksumByte(payload) !== expected){
+    throw new Error('連線碼驗證失敗，複製貼上的過程中可能有字元遺失或打錯，請重新完整複製一次，或改用 QR code 掃描');
+  }
+  const compact = unpackDescriptor(payload);
+  return buildSDPFromDescriptor(compact);
+}
+
+document.querySelectorAll('input[name=mode]').forEach(el => {
+  el.addEventListener('change', () => {
+    const hint = document.getElementById('modeHint');
+    if(el.checked && el.value === 'lan'){
+      hint.textContent = '兩台裝置連同一個 Wi-Fi/路由器時選這個。若 Wi-Fi 開了「用戶端隔離」會連不上。';
+    } else if(el.checked){
+      hint.textContent = '兩台裝置不在同一個網路時選這個。';
+    }
+  });
+});
+
+// ---------- Role selection ----------
+function resetAll(){
+  if(pc){ try{pc.close();}catch(e){} }
+  clearDisconnectTimer();
+  hasConnectedOnce = false;
+  pc = null; dc = null; role = null;
+  outChunks = []; outChunkIndex = 0; scanChunks = {}; scanTotal = null;
+  receivedMeta = null; receivedBuffers = []; receivedBytes = 0;
+  document.getElementById('sendCard').style.display = 'none';
+  document.getElementById('recvCard').style.display = 'none';
+  document.getElementById('connCard').style.display = 'none';
+  document.getElementById('fileCard').style.display = 'none';
+  hide(document.getElementById('roleStatus'));
+  document.getElementById('qrbox').classList.add('hidden');
+  document.getElementById('outText').value = '';
+  document.getElementById('fileList').innerHTML = '';
+  stopScan();
+  document.getElementById('btnRoleA').classList.add('secondary');
+  document.getElementById('btnRoleB').classList.add('secondary');
+  document.querySelectorAll('input[name=mode]').forEach(el => el.disabled = false);
+}
+document.getElementById('btnReset').onclick = resetAll;
+
+function createPC(){
+  const mode = document.querySelector('input[name=mode]:checked').value;
+  connMode = mode;
+  const servers = mode === 'lan' ? [] : ICE_SERVERS;
+  pc = new RTCPeerConnection({ iceServers: servers });
+  pc.onconnectionstatechange = () => updateConnStatus();
+  pc.oniceconnectionstatechange = () => updateConnStatus();
+  pc.ondatachannel = (e) => { dc = e.channel; setupDataChannel(); };
+}
+
+let disconnectTimer = null;
+let hasConnectedOnce = false;
+function clearDisconnectTimer(){
+  if(disconnectTimer){ clearTimeout(disconnectTimer); disconnectTimer = null; }
+}
+
+function updateConnStatus(){
+  const el = document.getElementById('connStatus');
+  document.getElementById('connCard').style.display = '';
+  const st = pc.iceConnectionState;
+  if(st === 'checking'){
+    clearDisconnectTimer();
+    setStatus(el, '正在嘗試打洞連線 (checking)...', 'info');
+  } else if(st === 'connected' || st === 'completed'){
+    clearDisconnectTimer();
+    hasConnectedOnce = true;
+    setStatus(el, '✓ 連線成功！可以開始傳送檔案了。', 'ok');
+    document.getElementById('fileCard').style.display = '';
+    document.getElementById('btnSendFile').disabled = false;
+  } else if(st === 'disconnected'){
+    setStatus(el, '連線中斷 (disconnected)，ICE 正嘗試自動恢復中...', 'warn');
+    clearDisconnectTimer();
+    disconnectTimer = setTimeout(() => {
+      if(pc && (pc.iceConnectionState === 'disconnected' || pc.iceConnectionState === 'failed')){
+        showFailureHint();
+      }
+    }, 8000);
+  } else if(st === 'failed'){
+    clearDisconnectTimer();
+    showFailureHint();
+  }
+}
+
+function showFailureHint(){
+  const el = document.getElementById('connStatus');
+  if(hasConnectedOnce){
+    // 曾經連線成功過，現在是中途斷線：需要重新走一次連線碼交換流程
+    if(role === 'A'){
+      setStatus(el, '✗ 連線中斷，無法自動恢復。請按左側「產生連線碼」重新產生一組新的連線碼傳給對方，對方貼上並套用、再產生新的連線碼傳回來給你貼上，即可重新連線。', 'err');
+    } else {
+      setStatus(el, '✗ 連線中斷，無法自動恢復。請等待對方重新產生連線碼傳給你，你貼上並套用後，再按左側「產生連線碼」把新的連線碼傳回去給對方，即可重新連線。', 'err');
+    }
+  } else {
+    // 從來沒連線成功過：這是初次連線失敗
+    if(connMode === 'lan'){
+      setStatus(el, '✗ 連線失敗。常見原因：① 兩台裝置其實不在同一個網段（例如一個接 Wi-Fi 一個接有線、或連到不同的 SSID）；② Wi-Fi 分享器開啟了「用戶端隔離」；③ 所在網路封鎖了 mDNS（常見於公司網路）；④ 防火牆擋掉了本機直接連線。建議確認兩台裝置連同一個 SSID、關閉用戶端隔離，或改選上方「不同網路」模式試試看。', 'err');
+    } else {
+      setStatus(el, '✗ 連線失敗。常見原因：至少一方的網路環境無法被穿透（需要中繼伺服器才能連線，本工具不含此功能），或防火牆封鎖了連線，或兩台裝置其實在同一個路由器底下（此時請改選上方「同一個 Wi-Fi / 區網」模式）。建議換一個網路再試一次。', 'err');
+    }
+  }
+}
+
+function setActiveRoleButton(activeId){
+  ['btnRoleA','btnRoleB'].forEach(id => {
+    const btn = document.getElementById(id);
+    if(id === activeId){ btn.classList.remove('secondary'); }
+    else { btn.classList.add('secondary'); }
+  });
+}
+
+document.getElementById('btnRoleA').onclick = async () => {
+  resetAll();
+  role = 'A';
+  setActiveRoleButton('btnRoleA');
+  document.querySelectorAll('input[name=mode]').forEach(el => el.disabled = true);
+  createPC();
+  dc = pc.createDataChannel('file');
+  setupDataChannel();
+  const rs = document.getElementById('roleStatus');
+  show(rs); setStatus(rs, '請先產生連線碼給對方，收到對方回傳的連線碼後貼上。', 'info');
+  document.getElementById('sendTitle').textContent = '2. 產生連線碼';
+  document.getElementById('recvTitle').textContent = '3. 貼上對方的連線碼';
+  document.getElementById('sendCard').style.order = '1';
+  document.getElementById('recvCard').style.order = '2';
+  document.getElementById('sendCard').style.display = '';
+  document.getElementById('recvCard').style.display = '';
+  document.getElementById('btnGenerate').disabled = false;
+};
+
+document.getElementById('btnRoleB').onclick = async () => {
+  resetAll();
+  role = 'B';
+  setActiveRoleButton('btnRoleB');
+  document.querySelectorAll('input[name=mode]').forEach(el => el.disabled = true);
+  createPC();
+  const rs = document.getElementById('roleStatus');
+  show(rs); setStatus(rs, '請先貼上對方的連線碼，系統會自動產生你的連線碼傳回去給對方。', 'info');
+  document.getElementById('recvTitle').textContent = '2. 貼上對方的連線碼';
+  document.getElementById('sendTitle').textContent = '3. 產生連線碼';
+  document.getElementById('sendCard').style.order = '2';
+  document.getElementById('recvCard').style.order = '1';
+  document.getElementById('sendCard').style.display = '';
+  document.getElementById('recvCard').style.display = '';
+  document.getElementById('btnGenerate').disabled = true;
+};
+
+// ---------- Generate offer/answer ----------
+async function waitIceComplete(){
+  if(pc.iceGatheringState === 'complete') return;
+  await new Promise(res => {
+    const t = setTimeout(res, 6000);
+    pc.onicegatheringstatechange = () => {
+      if(pc.iceGatheringState === 'complete'){ clearTimeout(t); res(); }
+    };
+  });
+}
+
+document.getElementById('btnGenerate').onclick = async () => {
+  const genStatus = document.getElementById('genStatus');
+  genStatus.textContent = '產生中...';
+  if(role === 'A'){
+    const isRestart = !!pc.currentRemoteDescription; // 已經套用過對方的 Answer，代表這次是重新連線
+    const offer = await pc.createOffer(isRestart ? { iceRestart: true } : {});
+    await pc.setLocalDescription(offer);
+    await waitIceComplete();
+    displayOutgoing(encodeSDP({ type: pc.localDescription.type, sdp: pc.localDescription.sdp }));
+    genStatus.textContent = isRestart ? '已產生新的連線碼（重新連線用）' : '完成';
+  } else {
+    const answer = await pc.createAnswer();
+    await pc.setLocalDescription(answer);
+    await waitIceComplete();
+    displayOutgoing(encodeSDP({ type: pc.localDescription.type, sdp: pc.localDescription.sdp }));
+    genStatus.textContent = '完成';
+  }
+};
+
+function displayOutgoing(fullStr){
+  document.getElementById('outText').value = fullStr;
+  outChunks = [];
+  const total = Math.ceil(fullStr.length / CHUNK_LEN);
+  for(let i=0;i<total;i++){
+    const part = fullStr.slice(i*CHUNK_LEN, (i+1)*CHUNK_LEN);
+    outChunks.push((i+1) + '/' + total + ':' + part);
+  }
+  outChunkIndex = 0;
+  renderQR();
+  show(document.getElementById('qrbox'));
+}
+function renderQR(){
+  document.getElementById('qrcanvas').innerHTML = '';
+  new QRCode(document.getElementById('qrcanvas'), {
+    text: outChunks[outChunkIndex],
+    width: 340, height: 340,
+    correctLevel: QRCode.CorrectLevel.M
+  });
+  const nav = document.getElementById('qrNav');
+  if(outChunks.length <= 1){
+    hide(nav);
+  } else {
+    show(nav);
+    document.getElementById('qrIndex').textContent = (outChunkIndex+1) + ' / ' + outChunks.length;
+  }
+}
+document.getElementById('qrPrev').onclick = () => {
+  outChunkIndex = Math.max(0, outChunkIndex - 1); renderQR();
+};
+document.getElementById('qrNext').onclick = () => {
+  outChunkIndex = Math.min(outChunks.length-1, outChunkIndex + 1); renderQR();
+};
+document.getElementById('btnCopyText').onclick = () => {
+  const t = document.getElementById('outText');
+  const raw = t.value;
+  t.value = '```\n' + raw + '\n```';
+  t.classList.remove('hidden');
+  t.select(); document.execCommand('copy');
+  t.classList.add('hidden');
+  t.value = raw;
+  alert('已複製連線碼（已用 ``` 包起來，貼到聊天軟體比較不會被自動格式化吃字）。');
+};
+
+// ---------- Scanning ----------
+let videoStream = null;
+let scanRAF = null;
+document.getElementById('btnScanStart').onclick = async () => {
+  const video = document.getElementById('video');
+  try{
+    videoStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+  }catch(e){
+    alert('無法開啟相機：' + e.message + '（可改用下方貼上連線碼）');
+    return;
+  }
+  video.srcObject = videoStream;
+  video.play();
+  show(video);
+  hide(document.getElementById('btnScanStart'));
+  show(document.getElementById('btnScanStop'));
+  scanning = true;
+  scanLoop();
+};
+document.getElementById('btnScanStop').onclick = stopScan;
+function stopScan(){
+  scanning = false;
+  if(scanRAF) cancelAnimationFrame(scanRAF);
+  if(videoStream){ videoStream.getTracks().forEach(t=>t.stop()); videoStream = null; }
+  hide(document.getElementById('video'));
+  hide(document.getElementById('btnScanStop'));
+  show(document.getElementById('btnScanStart'));
+}
+function scanLoop(){
+  if(!scanning) return;
+  const video = document.getElementById('video');
+  if(video.readyState === video.HAVE_ENOUGH_DATA){
+    const canvas = document.createElement('canvas');
+    canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const code = jsQR(imgData.data, imgData.width, imgData.height);
+    if(code){
+      handleScannedChunk(code.data);
+    }
+  }
+  scanRAF = requestAnimationFrame(scanLoop);
+}
+function handleScannedChunk(raw){
+  const m = raw.match(/^(\d+)\/(\d+):([\s\S]*)$/);
+  if(!m) return;
+  const idx = parseInt(m[1],10), total = parseInt(m[2],10), part = m[3];
+  scanTotal = total;
+  scanChunks[idx] = part;
+  updateScanProgress();
+}
+function updateScanProgress(){
+  const got = Object.keys(scanChunks).length;
+  document.getElementById('scanProgress').textContent = scanTotal ? ('已收到 ' + got + '/' + scanTotal + ' 段') : '';
+  if(scanTotal && got === scanTotal){
+    let full = '';
+    for(let i=1;i<=scanTotal;i++) full += scanChunks[i];
+    document.getElementById('pasteText').value = full;
+    stopScan();
+    setStatus(document.getElementById('applyStatus'), '已掃描完整資料，可按下方「套用」，或掃描下一組。', 'ok');
+  }
+}
+
+// ---------- Apply pasted/scanned SDP ----------
+document.getElementById('btnApply').onclick = async () => {
+  const applyStatus = document.getElementById('applyStatus');
+  const text = document.getElementById('pasteText').value.trim();
+  if(!text){ setStatus(applyStatus, '請先貼上或掃描資料', 'warn'); return; }
+  try{
+    const obj = decodeSDP(text);
+    if(role === 'A'){
+      // A applies the Answer from B
+      await pc.setRemoteDescription(obj);
+      setStatus(applyStatus, '已套用對方的連線碼，開始嘗試連線...', 'info');
+    } else {
+      // B applies the Offer from A, then can generate Answer
+      await pc.setRemoteDescription(obj);
+      setStatus(applyStatus, '已套用對方的連線碼，現在可以按左側「產生連線碼」了。', 'ok');
+      document.getElementById('btnGenerate').disabled = false;
+    }
+  }catch(e){
+    setStatus(applyStatus, '解析失敗：' + e.message + '（資料可能不完整，若使用 QR 分段請確認每段都掃到）', 'err');
+  }
+};
+
+// ---------- DataChannel / file transfer ----------
+function setupDataChannel(){
+  dc.binaryType = 'arraybuffer';
+  dc.onopen = () => {
+    document.getElementById('fileCard').style.display = '';
+    document.getElementById('btnSendFile').disabled = false;
+  };
+  dc.onmessage = (e) => {
+    if(typeof e.data === 'string'){
+      const meta = JSON.parse(e.data);
+      if(meta.type === 'meta'){
+        receivedMeta = meta;
+        receivedBuffers = [];
+        receivedBytes = 0;
+        show(document.getElementById('recvProgress'));
+        document.getElementById('recvProgress').value = 0;
+        document.getElementById('recvProgressText').textContent = '接收中: ' + meta.name + ' (0%)';
+      }
+    } else {
+      receivedBuffers.push(e.data);
+      receivedBytes += e.data.byteLength;
+      const pct = Math.min(100, Math.round(receivedBytes / receivedMeta.size * 100));
+      document.getElementById('recvProgress').value = pct;
+      document.getElementById('recvProgressText').textContent = '接收中: ' + receivedMeta.name + ' (' + pct + '%)';
+      if(receivedBytes >= receivedMeta.size){
+        const blob = new Blob(receivedBuffers, { type: receivedMeta.mime || 'application/octet-stream' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url; a.download = receivedMeta.name;
+        a.textContent = '下載 ' + receivedMeta.name + ' (' + Math.round(receivedMeta.size/1024) + ' KB)';
+        const div = document.createElement('div');
+        div.appendChild(a);
+        document.getElementById('fileList').appendChild(div);
+        document.getElementById('recvProgressText').textContent = '接收完成: ' + receivedMeta.name;
+      }
+    }
+  };
+}
+
+document.getElementById('btnSendFile').onclick = async () => {
+  const input = document.getElementById('fileInput');
+  const file = input.files[0];
+  if(!file){ alert('請先選擇檔案'); return; }
+  if(!dc || dc.readyState !== 'open'){ alert('資料通道尚未連線'); return; }
+  dc.send(JSON.stringify({ type: 'meta', name: file.name, size: file.size, mime: file.type }));
+  const progressEl = document.getElementById('sendProgress');
+  const progressText = document.getElementById('sendProgressText');
+  show(progressEl);
+  const buf = await file.arrayBuffer();
+  let offset = 0;
+  async function sendChunk(){
+    while(offset < buf.byteLength){
+      if(dc.bufferedAmount > 4 * 1024 * 1024){
+        await new Promise(res => setTimeout(res, 50));
+        continue;
+      }
+      const chunk = buf.slice(offset, offset + FILE_CHUNK_SIZE);
+      dc.send(chunk);
+      offset += chunk.byteLength;
+      const pct = Math.round(offset / buf.byteLength * 100);
+      progressEl.value = pct;
+      progressText.textContent = '傳送中: ' + file.name + ' (' + pct + '%)';
+    }
+    progressText.textContent = '傳送完成: ' + file.name;
+  }
+  sendChunk();
+};
+</script>
+</body>
+</html>
